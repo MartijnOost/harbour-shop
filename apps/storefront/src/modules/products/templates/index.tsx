@@ -16,6 +16,46 @@ type ProductTemplateProps = {
   countryCode: string
 }
 
+const getVerifiedAllergens = (product: HttpTypes.StoreProduct): string[] => {
+  const metadata = product.metadata
+
+  if (
+    !metadata ||
+    (metadata.allergens_verified !== true &&
+      metadata.allergens_verified !== "true")
+  ) {
+    return []
+  }
+
+  const raw = metadata.allergens
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+    ? raw.split(",")
+    : []
+
+  return list.map((item) => String(item).trim()).filter(Boolean)
+}
+
+const AllergenSection: React.FC<{ product: HttpTypes.StoreProduct }> = ({
+  product,
+}) => {
+  const allergens = getVerifiedAllergens(product)
+
+  return (
+    <div data-testid="product-allergens">
+      <h3 className="text-base-semi mb-2">Allergens</h3>
+      {allergens.length ? (
+        <p className="text-small-regular">{allergens.join(", ")}</p>
+      ) : (
+        <p className="text-small-regular">
+          Allergen information not yet checked
+        </p>
+      )}
+    </div>
+  )
+}
+
 const ProductTemplate: React.FC<ProductTemplateProps> = ({
   product,
   region,
@@ -34,6 +74,7 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
         <div className="flex flex-col small:sticky small:top-48 small:py-0 small:max-w-[300px] w-full py-8 gap-y-6">
           <ProductInfo product={product} />
           <ProductTabs product={product} />
+          <AllergenSection product={product} />
         </div>
         <div className="block w-full relative">
           <VariantImageGallery product={product} />

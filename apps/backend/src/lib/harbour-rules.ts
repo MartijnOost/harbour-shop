@@ -64,11 +64,16 @@ export const TEAM_RIGHTS: Record<string, Rule[]> = {
   ],
   // Decides what the shop sells: it may look at the products and add one. It also keeps the
   // collections and categories the shop groups its products by: it may make them, put products
-  // in them, and remove a category. It cannot change or remove a product.
+  // in them, and remove a category. Of a product that is there it may change the details a
+  // product page shows (PRODUCT_DETAILS below, held by enforceProductChangeLimits). It cannot
+  // change anything else of a product, take it off sale or remove it.
   catalogue: [
     ["GET", /^\/admin\/users\/me$/],
     ["GET", /^\/admin\/products(\/[^/]+)?$/],
     ["POST", /^\/admin\/products$/],
+    // One product, by its id. Never a word in that place, such as "batch" or "import":
+    // those calls change or remove many products at once.
+    ["POST", /^\/admin\/products\/prod_[0-9A-Za-z]+$/],
     ["GET", /^\/admin\/collections(\/[^/]+)?$/],
     ["POST", /^\/admin\/collections$/],
     ["POST", /^\/admin\/collections\/[^/]+\/products$/],
@@ -185,6 +190,52 @@ function campaignWindowError(starts?: string | null, ends?: string | null) {
     return `A campaign may run at most ${LIMITS.max_campaign_days} days (asked: ${Math.ceil(days)}).`
   }
   return null
+}
+
+/**
+ * The details of a product a team may change: what a product page shows about it. The rest of a
+ * product is not a team's to change here: its name and texts, whether it is on sale, its variants
+ * and prices, its pictures, and the shops, collections and categories it is in.
+ */
+export const PRODUCT_DETAILS = [
+  "material",
+  "origin_country",
+  "weight",
+  "length",
+  "width",
+  "height",
+]
+
+/**
+ * Limits on POST /admin/products/:id for a caller with a team: only the details above, and at
+ * least one of them. Users without a team own the platform and are not held to this.
+ */
+export async function enforceProductChangeLimits(
+  req: MedusaRequest,
+  _res: MedusaResponse,
+  next: MedusaNextFunction
+) {
+  // The caller is looked up here too, so this holds in whatever order the checks run.
+  const caller =
+    (req as MedusaRequest & { harbour_caller?: Caller }).harbour_caller ??
+    (await resolveCaller(req))
+  if (!caller?.team) {
+    return next()
+  }
+  const body = (req.body ?? {}) as Record<string, any>
+  const fields =
+    typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : []
+  const other = fields.filter((field) => !PRODUCT_DETAILS.includes(field))
+  if (!fields.length || other.length) {
+    return next(
+      new MedusaError(
+        MedusaError.Types.FORBIDDEN,
+        `Not allowed for team "${caller.team}": of a product it may change only ${PRODUCT_DETAILS.join(", ")}` +
+          (other.length ? ` (asked: ${other.slice(0, 8).join(", ")})` : "")
+      )
+    )
+  }
+  next()
 }
 
 /** Limits on POST /admin/campaigns. */

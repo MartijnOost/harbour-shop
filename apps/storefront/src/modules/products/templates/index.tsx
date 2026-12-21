@@ -16,6 +16,11 @@ type ProductTemplateProps = {
   countryCode: string
 }
 
+const getWeightFromTitle = (title?: string | null) => {
+  const match = title?.match(/\b(\d+(?:[.,]\d+)?)\s?(kg|g)\b/i)
+  return match ? `${match[1]}${match[2].toLowerCase()}` : null
+}
+
 const ProductTemplate: React.FC<ProductTemplateProps> = ({
   product,
   region,
@@ -33,6 +38,11 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
       >
         <div className="flex flex-col small:sticky small:top-48 small:py-0 small:max-w-[300px] w-full py-8 gap-y-6">
           <ProductInfo product={product} />
+          {getWeightFromTitle(product.title) && (
+            <p className="text-small-regular text-ui-fg-subtle" data-testid="product-weight">
+              Weight: {getWeightFromTitle(product.title)}
+            </p>
+          )}
           <ProductTabs product={product} />
         </div>
         <div className="block w-full relative">

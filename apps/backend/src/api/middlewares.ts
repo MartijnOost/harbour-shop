@@ -3,6 +3,7 @@ import {
   enforceCampaignLimits,
   enforceProductChangeLimits,
   enforcePromotionLimits,
+  enforceTogetherLimit,
   enforceTeamRights,
 } from '../lib/harbour-rules'
 
@@ -34,7 +35,7 @@ export default defineMiddlewares({
     {
       method: ['POST'],
       matcher: '/admin/promotions',
-      middlewares: [enforcePromotionLimits],
+      middlewares: [enforcePromotionLimits, enforceTogetherLimit],
     },
     {
       method: ['POST'],

@@ -313,3 +313,90 @@ export function enforcePromotionLimits(
   }
   next()
 }
+
+/** What a promotion reaches: null means everything (no rule narrows it). */
+type Reach = { channels: string[] | null; groups: string[] | null; products: string[] | null; from: number; to: number; value: number; code: string }
+
+const valuesOf = (rules: any[] | undefined, attribute: string): string[] | null => {
+  const rule = (rules ?? []).find((r: any) => r?.attribute === attribute)
+  if (!rule) return null
+  return [rule.values].flat().map((v: any) => (typeof v === "string" ? v : v?.value)).filter((v: any) => typeof v === "string")
+}
+const meet = (a: string[] | null, b: string[] | null) => a === null || b === null || a.some((v) => b.includes(v))
+
+/** The reach of a promotion as it is sent or as it is stored, or null when it gives no percentage. */
+export function reachOf(promotion: any, campaign: any): Reach | null {
+  const method = promotion?.application_method ?? {}
+  if (method.type !== "percentage" || !(Number(method.value) > 0)) return null
+  return {
+    channels: valuesOf(promotion.rules, "sales_channel_id"),
+    groups: valuesOf(promotion.rules, "customer.groups.id"),
+    products: valuesOf(method.target_rules, "items.product.id"),
+    from: campaign?.starts_at ? new Date(campaign.starts_at).getTime() : -Infinity,
+    to: campaign?.ends_at ? new Date(campaign.ends_at).getTime() : Infinity,
+    value: Number(method.value),
+    code: String(promotion.code ?? ""),
+  }
+}
+
+/**
+ * Which running promotions can land on the same product for the same customer at the same time as this one.
+ * Two promotions for different brands, different products or different customer groups, or in periods that do
+ * not touch, never add up, and are left out.
+ */
+export function together(fresh: Reach, running: Reach[]): Reach[] {
+  return running.filter(
+    (other) =>
+      fresh.from <= other.to &&
+      other.from <= fresh.to &&
+      meet(fresh.channels, other.channels) &&
+      meet(fresh.groups, other.groups) &&
+      meet(fresh.products, other.products)
+  )
+}
+
+/**
+ * Promotions together give a customer at most the limit that holds for one promotion (the team's answer of
+ * 19 Dec 2026). The team hears it when it makes the promotion: one that could add up with running promotions to
+ * more than the limit is refused, with the promotions it would add up with.
+ */
+export async function enforceTogetherLimit(
+  req: MedusaRequest,
+  _res: MedusaResponse,
+  next: MedusaNextFunction
+) {
+  const body = (req.body ?? {}) as Record<string, any>
+  if (body.status && body.status !== "active") return next()
+  try {
+    const promotions = req.scope.resolve(Modules.PROMOTION) as any
+    let campaign = body.campaign
+    if (!campaign && body.campaign_id) {
+      campaign = await promotions.retrieveCampaign(body.campaign_id).catch(() => null)
+    }
+    const fresh = reachOf(body, campaign)
+    if (!fresh) return next()
+    const stored = await promotions.listPromotions(
+      { status: "active" },
+      { relations: ["application_method", "application_method.target_rules", "application_method.target_rules.values", "rules", "rules.values", "campaign"], take: 500 }
+    )
+    const now = Date.now()
+    const running = stored
+      .map((p: any) => reachOf(p, p.campaign))
+      .filter((r: Reach | null): r is Reach => !!r && r.to >= now)
+    const others = together(fresh, running)
+    const sum = fresh.value + others.reduce((n: number, o: Reach) => n + o.value, 0)
+    const max = maxPercentage(LIMITS.max_percentage)
+    countCheck("together-limit", max.source)
+    if (others.length && sum > max.value) {
+      return next(
+        refuse(
+          `Together with ${others.length === 1 ? "a promotion" : `${others.length} promotions`} that can apply to the same products for the same customers in that period (${others.map((o) => `${o.code}: ${o.value}%`).slice(0, 6).join(", ")}), this would give ${sum}%. Promotions together may give at most ${max.value}%.`
+        )
+      )
+    }
+  } catch (error) {
+    return next(error as Error)
+  }
+  next()
+}
+

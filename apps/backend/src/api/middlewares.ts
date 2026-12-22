@@ -1,6 +1,7 @@
 import { configureStoreSearch, defineMiddlewares } from '@medusajs/framework/http'
 import {
   enforceCampaignLimits,
+  enforceProductChangeLimits,
   enforcePromotionLimits,
   enforceTeamRights,
 } from '../lib/harbour-rules'
@@ -20,7 +21,7 @@ export default defineMiddlewares({
         }),
       ],
     },
-    // Harbour: team rights on the whole Admin API, then limits on what may be created.
+    // Harbour: team rights on the whole Admin API, then limits on what may be created or changed.
     {
       matcher: '/admin/*',
       middlewares: [enforceTeamRights],
@@ -34,6 +35,11 @@ export default defineMiddlewares({
       method: ['POST'],
       matcher: '/admin/promotions',
       middlewares: [enforcePromotionLimits],
+    },
+    {
+      method: ['POST'],
+      matcher: '/admin/products/:id',
+      middlewares: [enforceProductChangeLimits],
     },
   ],
 })

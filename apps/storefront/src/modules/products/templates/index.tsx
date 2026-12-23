@@ -25,6 +25,11 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
     return notFound()
   }
 
+  const originLabel =
+    typeof product.metadata?.origin_label === "string"
+      ? product.metadata.origin_label
+      : null
+
   return (
     <>
       <div
@@ -33,6 +38,12 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
       >
         <div className="flex flex-col small:sticky small:top-48 small:py-0 small:max-w-[300px] w-full py-8 gap-y-6">
           <ProductInfo product={product} />
+          {product.origin_country && (
+            <p className="text-small-regular text-ui-fg-subtle" data-testid="product-origin">
+              Origin: {product.origin_country}
+              {originLabel ? ` · ${originLabel}` : ""}
+            </p>
+          )}
           <ProductTabs product={product} />
         </div>
         <div className="block w-full relative">

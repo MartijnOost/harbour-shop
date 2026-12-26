@@ -20,10 +20,16 @@ import {
   ProductStatus,
 } from "@medusajs/framework/utils"
 import {
+  addShippingMethodToCartWorkflow,
+  completeCartWorkflow,
   createApiKeysWorkflow,
+  createCartWorkflow,
   createCustomerAccountWorkflow,
   createCustomerGroupsWorkflow,
   createInventoryLevelsWorkflow,
+  createOrderFulfillmentWorkflow,
+  createPaymentCollectionForCartWorkflow,
+  createPaymentSessionsWorkflow,
   linkCustomersToCustomerGroupWorkflow,
   createProductsWorkflow,
   createPromotionsWorkflow,
@@ -87,6 +93,19 @@ const OFFER = {
   percent: 20,
   days: 29,
 }
+
+/**
+ * The made-up orders a guest copy starts with, so Orders, picking and delivery has work to look at.
+ * The people do not exist; example.com belongs to nobody. "sent" means picked and handed over.
+ */
+const ORDERS: { email: string; name: [string, string]; brand: string; items: [string, number][]; sent?: boolean }[] = [
+  { email: "ines@example.com", name: ["Ines", "Example"], brand: "fresh", items: [["milk-1l", 2], ["sourdough", 1], ["eggs-10", 1]], sent: true },
+  { email: "tom@example.com", name: ["Tom", "Example"], brand: "fresh", items: [["coffee-250g", 2], ["chocolate-100g", 3]], sent: true },
+  { email: "member@harbour.test", name: ["Mia", "Member"], brand: "fresh", items: [["bananas-1kg", 2], ["yoghurt-500g", 4]] },
+  { email: "lena@example.com", name: ["Lena", "Example"], brand: "market", items: [["olive-oil-500ml", 2], ["spaghetti-500g", 5]] },
+  { email: "ravi@example.com", name: ["Ravi", "Example"], brand: "market", items: [["tomatoes-500g", 3]] },
+  { email: "ines@example.com", name: ["Ines", "Example"], brand: "express", items: [["milk-1l", 1], ["chocolate-100g", 1]] },
+]
 
 /** One user per team. `team` drives what the API lets the caller do. */
 const TEAMS = [
@@ -306,6 +325,56 @@ export default async function seedHarbour({ container }: ExecArgs) {
       }
     }
     logger.info(`Offer ready: ${OFFER.code}`)
+  }
+
+  // ---- A guest copy: a few orders -------------------------------------------
+  // Each goes the way a customer's order goes: cart, delivery, payment, order. An order knows its line
+  // on the list above, so a later run makes only what is not there yet.
+  if (GUEST) {
+    const { data: placed } = await query.graph({ entity: "order", fields: ["id", "metadata"] })
+    const { data: regions } = await query.graph({ entity: "region", fields: ["id", "countries.iso_2"], filters: { currency_code: "eur" } })
+    const { data: shipping } = await query.graph({ entity: "shipping_option", fields: ["id", "name"], filters: { name: "Standard Shipping" } })
+    const { data: variants } = await query.graph({ entity: "variant", fields: ["id", "sku"] })
+    const variantOf = (handle: string) => variants.find((v) => v.sku === handle.toUpperCase())?.id
+    const region = regions.find((r) => r.countries?.some((c) => c?.iso_2 === "de")) ?? regions[0]
+    let made = 0
+    for (const [i, order] of ORDERS.entries()) {
+      if (placed.some((o) => o.metadata?.made_up_order === i + 1)) {
+        continue
+      }
+      if (!region || !shipping[0] || order.items.some(([handle]) => !variantOf(handle))) {
+        logger.warn(`Order ${i + 1} is not made: no region, delivery or product for it`)
+        continue
+      }
+      try {
+        const address = {
+          first_name: order.name[0], last_name: order.name[1],
+          address_1: "Example Street 1", city: "Example City", postal_code: "10115", country_code: "de",
+        }
+        const { result: cart } = await createCartWorkflow(container).run({
+          input: {
+            region_id: region.id, sales_channel_id: channels[order.brand], email: order.email, currency_code: "eur",
+            shipping_address: address, billing_address: address, metadata: { made_up_order: i + 1 },
+            items: order.items.map(([handle, quantity]) => ({ variant_id: variantOf(handle), quantity })),
+          },
+        })
+        await addShippingMethodToCartWorkflow(container).run({ input: { cart_id: cart.id, options: [{ id: shipping[0].id }] } })
+        const { result: collection } = await createPaymentCollectionForCartWorkflow(container).run({ input: { cart_id: cart.id } })
+        await createPaymentSessionsWorkflow(container).run({ input: { payment_collection_id: collection.id, provider_id: "pp_system_default" } })
+        const { result: done } = await completeCartWorkflow(container).run({ input: { id: cart.id } })
+        if (order.sent) {
+          const { data: orders } = await query.graph({ entity: "order", fields: ["id", "items.id", "items.quantity"], filters: { id: done.id } })
+          await createOrderFulfillmentWorkflow(container).run({
+            input: { order_id: done.id, items: (orders[0].items ?? []).map((l) => ({ id: l!.id, quantity: Number(l!.quantity) })) },
+          })
+        }
+        made++
+      } catch (error) {
+        // A guest may have taken a product off sale or changed a price. That must never stop a deploy.
+        logger.warn(`Order ${i + 1} is not made: ${(error as Error).message}`)
+      }
+    }
+    logger.info(`Orders ready: ${made} made, ${ORDERS.length} on the list`)
   }
 
   // ---- Team users ---------------------------------------------------------

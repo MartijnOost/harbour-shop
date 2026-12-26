@@ -96,6 +96,8 @@ const TEAMS = [
   { env: "PARTNER", email: "agent@partner.harbour.test", name: "Partner agent", team: "partner", brand: null },
   { env: "PURCHASING", email: "purchasing@harbour.test", name: "Purchasing", team: "purchasing", brand: null },
   { env: "CATALOGUE", email: "catalogue@harbour.test", name: "Catalogue and stock", team: "catalogue", brand: null },
+  { env: "ORDERS", email: "orders@harbour.test", name: "Orders, picking and delivery", team: "orders", brand: null },
+  { env: "ACCOUNTS", email: "accounts@harbour.test", name: "Customer accounts and loyalty", team: "accounts", brand: null },
 ]
 
 export default async function seedHarbour({ container }: ExecArgs) {

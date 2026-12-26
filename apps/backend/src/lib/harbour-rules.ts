@@ -65,8 +65,10 @@ export const TEAM_RIGHTS: Record<string, Rule[]> = {
   // Decides what the shop sells: it may look at the products and add one. It also keeps the
   // collections and categories the shop groups its products by: it may make them, put products
   // in them, and remove a category. Of a product that is there it may change the details a
-  // product page shows (PRODUCT_DETAILS below, held by enforceProductChangeLimits). It cannot
-  // change anything else of a product, take it off sale or remove it.
+  // product page shows (PRODUCT_DETAILS below, held by enforceProductChangeLimits), and take it
+  // off sale or put it back. It sees the stock, and says per product whether it may still be
+  // ordered when none are left (held by enforceVariantChangeLimits). It cannot change anything
+  // else of a product or its stock, or remove a product.
   catalogue: [
     ["GET", /^\/admin\/users\/me$/],
     ["GET", /^\/admin\/products(\/[^/]+)?$/],
@@ -74,6 +76,12 @@ export const TEAM_RIGHTS: Record<string, Rule[]> = {
     // One product, by its id. Never a word in that place, such as "batch" or "import":
     // those calls change or remove many products at once.
     ["POST", /^\/admin\/products\/prod_[0-9A-Za-z]+$/],
+    ["GET", /^\/admin\/products\/prod_[0-9A-Za-z]+\/variants(\/[^/]+)?$/],
+    ["POST", /^\/admin\/products\/prod_[0-9A-Za-z]+\/variants\/variant_[0-9A-Za-z]+$/],
+    ["GET", /^\/admin\/inventory-items(\/.*)?$/],
+    ["GET", /^\/admin\/reservations(\/[^/]+)?$/],
+    ["GET", /^\/admin\/stock-locations(\/[^/]+)?$/],
+    ["GET", /^\/admin\/sales-channels(\/[^/]+)?$/],
     ["GET", /^\/admin\/collections(\/[^/]+)?$/],
     ["POST", /^\/admin\/collections$/],
     ["POST", /^\/admin\/collections\/[^/]+\/products$/],
@@ -81,6 +89,28 @@ export const TEAM_RIGHTS: Record<string, Rule[]> = {
     ["POST", /^\/admin\/product-categories$/],
     ["DELETE", /^\/admin\/product-categories\/[^/]+$/],
     ["POST", /^\/admin\/product-categories\/[^/]+\/products$/],
+  ],
+  // Sees that orders are picked, delivered and taken back. It may cancel an order, record what was
+  // sent, and take in a return. It sees payments and cannot move money: a refund stays with a person.
+  orders: [
+    ["GET", /^\/admin\/users\/me$/],
+    ["GET", /^\/admin\/orders(\/.*)?$/],
+    ["POST", /^\/admin\/orders\/order_[0-9A-Za-z]+\/(cancel|complete|fulfillments)$/],
+    ["POST", /^\/admin\/orders\/order_[0-9A-Za-z]+\/fulfillments\/[^/]+\/(cancel|shipments|mark-as-delivered)$/],
+    ["GET", /^\/admin\/returns(\/[^/]+)?$/],
+    ["POST", /^\/admin\/returns$/],
+    ["POST", /^\/admin\/returns\/return_[0-9A-Za-z]+\/(request-items|request|receive|receive-items|receive\/confirm|cancel)$/],
+    ["GET", /^\/admin\/(exchanges|claims|payments|reservations|stock-locations|shipping-options|return-reasons|refund-reasons)(\/[^/]+)?$/],
+  ],
+  // Knows who the customers are and which of them are members. It may correct a customer's name and
+  // phone number (held by enforceCustomerChangeLimits) and decide who is a member. It cannot change
+  // an e-mail address, which is how a customer signs in, and it cannot remove a customer.
+  accounts: [
+    ["GET", /^\/admin\/users\/me$/],
+    ["GET", /^\/admin\/customers(\/.*)?$/],
+    ["POST", /^\/admin\/customers\/cus_[0-9A-Za-z]+$/],
+    ["GET", /^\/admin\/customer-groups(\/[^/]+)?$/],
+    ["POST", /^\/admin\/customer-groups\/cusgroup_[0-9A-Za-z]+\/customers$/],
   ],
 }
 
@@ -194,7 +224,7 @@ function campaignWindowError(starts?: string | null, ends?: string | null) {
 
 /**
  * The details of a product a team may change: what a product page shows about it. The rest of a
- * product is not a team's to change here: its name and texts, whether it is on sale, its variants
+ * product is not a team's to change here: its name and texts, its variants
  * and prices, its pictures, and the shops, collections and categories it is in.
  */
 export const PRODUCT_DETAILS = [
@@ -206,37 +236,75 @@ export const PRODUCT_DETAILS = [
   "height",
 ]
 
+/** What a team may set a product to: on sale, or off sale. */
+const ON_SALE = ["published", "draft"]
+/** What a team may change of a customer. The e-mail address is how a customer signs in, so it is not here. */
+export const CUSTOMER_DETAILS = ["first_name", "last_name", "phone", "company_name"]
+
+type Body = Record<string, unknown>
+const bodyOf = (req: MedusaRequest): Body => {
+  const body = req.body ?? {}
+  return typeof body === "object" && !Array.isArray(body) ? (body as Body) : {}
+}
+
 /**
- * Limits on POST /admin/products/:id for a caller with a team: only the details above, and at
- * least one of them. Users without a team own the platform and are not held to this.
+ * What is wrong with a team's change to a product, or null. A change is either details of the product
+ * page, or whether it is on sale: a person who agrees to one is not agreeing to the other.
  */
-export async function enforceProductChangeLimits(
-  req: MedusaRequest,
-  _res: MedusaResponse,
-  next: MedusaNextFunction
-) {
-  // The caller is looked up here too, so this holds in whatever order the checks run.
-  const caller =
-    (req as MedusaRequest & { harbour_caller?: Caller }).harbour_caller ??
-    (await resolveCaller(req))
-  if (!caller?.team) {
-    return next()
+export function productChangeError(body: Body): string | null {
+  const fields = Object.keys(body)
+  if (fields.length === 1 && fields[0] === "status") {
+    return ON_SALE.includes(body.status as string)
+      ? null
+      : "a product can only be put on sale or taken off sale"
   }
-  const body = (req.body ?? {}) as Record<string, any>
-  const fields =
-    typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : []
   const other = fields.filter((field) => !PRODUCT_DETAILS.includes(field))
-  if (!fields.length || other.length) {
-    return next(
-      new MedusaError(
-        MedusaError.Types.FORBIDDEN,
-        `Not allowed for team "${caller.team}": of a product it may change only ${PRODUCT_DETAILS.join(", ")}` +
-          (other.length ? ` (asked: ${other.slice(0, 8).join(", ")})` : "")
-      )
+  if (fields.length && !other.length) {
+    return null
+  }
+  return (
+    `of a product it may change only ${PRODUCT_DETAILS.join(", ")}, or by itself whether it is on sale` +
+    (other.length ? ` (asked: ${other.slice(0, 8).join(", ")})` : "")
+  )
+}
+
+/** What is wrong with a team's change to a product's variant, or null. */
+export function variantChangeError(body: Body): string | null {
+  const fields = Object.keys(body)
+  return fields.length === 1 && fields[0] === "allow_backorder" && typeof body.allow_backorder === "boolean"
+    ? null
+    : "of a product's variant it may change only whether it can be ordered when none are left"
+}
+
+/** What is wrong with a team's change to a customer, or null. */
+export function customerChangeError(body: Body): string | null {
+  const fields = Object.keys(body)
+  return fields.length && fields.every((field) => CUSTOMER_DETAILS.includes(field))
+    ? null
+    : `of a customer it may change only ${CUSTOMER_DETAILS.join(", ")}`
+}
+
+/** Holds a caller with a team to `wrong`. Users without a team own the platform and are not held to this. */
+const limitTeams = (wrong: (body: Body) => string | null) =>
+  async (req: MedusaRequest, _res: MedusaResponse, next: MedusaNextFunction) => {
+    // The caller is looked up here too, so this holds in whatever order the checks run.
+    const caller =
+      (req as MedusaRequest & { harbour_caller?: Caller }).harbour_caller ??
+      (await resolveCaller(req))
+    const error = caller?.team ? wrong(bodyOf(req)) : null
+    next(
+      error
+        ? new MedusaError(MedusaError.Types.FORBIDDEN, `Not allowed for team "${caller?.team}": ${error}`)
+        : undefined
     )
   }
-  next()
-}
+
+/** Limits on POST /admin/products/:id. */
+export const enforceProductChangeLimits = limitTeams(productChangeError)
+/** Limits on POST /admin/products/:id/variants/:variant_id. */
+export const enforceVariantChangeLimits = limitTeams(variantChangeError)
+/** Limits on POST /admin/customers/:id. */
+export const enforceCustomerChangeLimits = limitTeams(customerChangeError)
 
 /** Limits on POST /admin/campaigns. */
 export function enforceCampaignLimits(

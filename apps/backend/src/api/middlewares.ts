@@ -1,10 +1,12 @@
 import { configureStoreSearch, defineMiddlewares } from '@medusajs/framework/http'
 import {
   enforceCampaignLimits,
+  enforceCustomerChangeLimits,
   enforceProductChangeLimits,
   enforcePromotionLimits,
   enforceTogetherLimit,
   enforceTeamRights,
+  enforceVariantChangeLimits,
 } from '../lib/harbour-rules'
 
 export default defineMiddlewares({
@@ -41,6 +43,16 @@ export default defineMiddlewares({
       method: ['POST'],
       matcher: '/admin/products/:id',
       middlewares: [enforceProductChangeLimits],
+    },
+    {
+      method: ['POST'],
+      matcher: '/admin/products/:id/variants/:variant_id',
+      middlewares: [enforceVariantChangeLimits],
+    },
+    {
+      method: ['POST'],
+      matcher: '/admin/customers/:id',
+      middlewares: [enforceCustomerChangeLimits],
     },
   ],
 })

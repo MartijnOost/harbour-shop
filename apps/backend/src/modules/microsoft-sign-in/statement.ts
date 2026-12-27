@@ -49,7 +49,8 @@ export class MicrosoftStatements {
       redirect_uri: callbackUrl,
       // The answer comes back behind the #, which a browser never sends to a server or a log.
       response_mode: "fragment",
-      scope: "openid",
+      // Without "profile" Microsoft leaves the account number (oid) out of its statement.
+      scope: "openid profile",
       state,
       nonce,
     })

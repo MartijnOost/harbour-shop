@@ -98,7 +98,7 @@ describe("signing in to the admin screen", () => {
     const { ask } = await begin(provider, identities(), { body: { callback_url: "https://elsewhere.test" } })
     expect(ask.get("redirect_uri")).toBe(callback_url)
     expect(ask.get("response_mode")).toBe("fragment")
-    expect(ask.get("scope")).toBe("openid")
+    expect(ask.get("scope")).toBe("openid profile")
   })
 
   it("lets in a connected account, once per start", async () => {
@@ -145,6 +145,18 @@ describe("signing in to the admin screen", () => {
     const ids = identities([account])
     const { state, nonce } = await begin(silent, ids)
     expect(await silent.validateCallback({ ...from("browser-a"), body: { state, id_token: statement(nonce) } as any }, ids)).toMatchObject({ success: false })
+  })
+})
+
+describe("what Microsoft puts in its statement", () => {
+  it("has the account number, because the question asks for it", async () => {
+    // Microsoft gives `oid` only to an application that asks for "profile" (id token claims reference).
+    const provider = new Tested()
+    const ids = identities([account])
+    const { ask, state, nonce } = await begin(provider, ids)
+    const asked = ask.get("scope")!.split(" ")
+    const id_token = statement(nonce, asked.includes("profile") ? {} : { oid: undefined })
+    expect(await provider.validateCallback({ ...from("browser-a"), body: { state, id_token } as any }, ids)).toMatchObject({ success: true })
   })
 })
 

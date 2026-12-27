@@ -41,6 +41,8 @@ import {
   linkSalesChannelsToApiKeyWorkflow,
   linkSalesChannelsToStockLocationWorkflow,
 } from "@medusajs/medusa/core-flows"
+import { microsoftIsOn } from "../lib/microsoft-config"
+import { ensureOwner } from "../lib/owner-login"
 
 const BRANDS = [
   { key: "fresh", name: "Harbour Fresh", description: "Full-range supermarket" },
@@ -408,6 +410,10 @@ export default async function seedHarbour({ container }: ExecArgs) {
     })
   }
   logger.info("Team users ready")
+
+  if (microsoftIsOn(process.env.ADMIN_CORS)) {
+    logger.info(`The owner's login: ${await ensureOwner(container)}`)
+  }
 
   // Printed for the storefront and ATI configuration; publishable keys are
   // public by design.

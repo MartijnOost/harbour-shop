@@ -13,6 +13,17 @@ export const MICROSOFT = {
   callback_url: "https://api.harbour.transformaitive.nl/app/login",
 }
 
+/**
+ * The one account that has a shop login from the start: the super admin of Harbour,
+ * by the same fingerprint as in harbour-pilot (ontology/super-admin.sha256). It says
+ * nothing about who that is. No screen changes it; a pull request does.
+ */
+export const OWNER = {
+  account: "9d5b32b1a16733987b45dc67a1368932ede2aab81cf49d4d664973dbeb72fd28",
+  email: "owner@harbour.test",
+  name: "Owner",
+}
+
 /** The id of the provider: it is in the address of its calls, /auth/user/microsoft. */
 export const MICROSOFT_PROVIDER = "microsoft"
 

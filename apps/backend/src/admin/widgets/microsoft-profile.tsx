@@ -49,7 +49,7 @@ const MicrosoftProfile = () => {
         <div>
           <Heading level="h2">Sign in with Microsoft</Heading>
           <Text size="small" className="text-ui-fg-subtle">
-            Connect your Microsoft work account to this shop login. Your password keeps working.
+            Connect your Microsoft work account to this shop login. A password you have keeps working.
           </Text>
         </div>
         <div className="flex items-center gap-x-3">

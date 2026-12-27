@@ -1,6 +1,9 @@
 import { loadEnv, defineConfig } from '@medusajs/framework/utils'
+import { MICROSOFT, MICROSOFT_PROVIDER, microsoftIsOn } from './src/lib/microsoft-config'
 
 loadEnv(process.env.NODE_ENV || 'development', process.cwd())
+
+const withMicrosoft = microsoftIsOn(process.env.ADMIN_CORS)
 
 module.exports = defineConfig({
   admin: {
@@ -17,6 +20,27 @@ module.exports = defineConfig({
       authCors: process.env.AUTH_CORS!,
       jwtSecret: process.env.JWT_SECRET,
       cookieSecret: process.env.COOKIE_SECRET,
+      // Microsoft is for the people of the admin screen, never for customers. It lets in only who has a shop login.
+      authMethodsPerActor: {
+        user: withMicrosoft ? ['emailpass', MICROSOFT_PROVIDER] : ['emailpass'],
+        customer: ['emailpass'],
+      },
+      requireActorAssociation: { [MICROSOFT_PROVIDER]: true },
     }
-  }
+  },
+  // Naming the providers replaces Medusa's own list, so the password stands here too.
+  modules: withMicrosoft
+    ? [
+        {
+          resolve: '@medusajs/medusa/auth',
+          options: {
+            mfa: { encryption_key: process.env.AUTH_MFA_ENCRYPTION_KEY },
+            providers: [
+              { resolve: '@medusajs/medusa/auth-emailpass', id: 'emailpass' },
+              { resolve: './src/modules/microsoft-sign-in', id: MICROSOFT_PROVIDER, options: MICROSOFT },
+            ],
+          },
+        },
+      ]
+    : [],
 })

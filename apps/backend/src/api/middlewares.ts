@@ -8,6 +8,7 @@ import {
   enforceTeamRights,
   enforceVariantChangeLimits,
 } from '../lib/harbour-rules'
+import { knowThisBrowser } from '../lib/microsoft-browser'
 
 export default defineMiddlewares({
   routes: [
@@ -28,6 +29,27 @@ export default defineMiddlewares({
     {
       matcher: '/admin/*',
       middlewares: [enforceTeamRights],
+    },
+    // Signing in with Microsoft: the answer counts only in the browser that asked.
+    {
+      method: ['POST'],
+      matcher: '/auth/user/microsoft',
+      middlewares: [knowThisBrowser('start')],
+    },
+    {
+      method: ['GET', 'POST'],
+      matcher: '/auth/user/microsoft/callback',
+      middlewares: [knowThisBrowser('answer')],
+    },
+    {
+      method: ['POST'],
+      matcher: '/admin/harbour/microsoft/start',
+      middlewares: [knowThisBrowser('start')],
+    },
+    {
+      method: ['POST'],
+      matcher: '/admin/harbour/microsoft',
+      middlewares: [knowThisBrowser('answer')],
     },
     {
       method: ['POST'],

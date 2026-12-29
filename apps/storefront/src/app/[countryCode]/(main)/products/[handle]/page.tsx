@@ -59,7 +59,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
       title: `${product.title} | ${STORE_NAME}`,
       description,
       url: productUrl,
-      images: product.thumbnail ? [product.thumbnail] : [],
+      images: [product.thumbnail || "/opengraph-image.jpg"],
     },
   }
 }

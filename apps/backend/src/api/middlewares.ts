@@ -59,7 +59,7 @@ export default defineMiddlewares({
     {
       method: ['POST'],
       matcher: '/admin/promotions',
-      middlewares: [enforcePromotionLimits, enforceTogetherLimit],
+      middlewares: [enforcePromotionLimits],
     },
     {
       method: ['POST'],

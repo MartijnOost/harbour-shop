@@ -203,11 +203,11 @@ export async function enforceTeamRights(
   next()
 }
 
-function refuse(message: string) {
+export function refuse(message: string) {
   return new MedusaError(MedusaError.Types.NOT_ALLOWED, message)
 }
 
-function campaignWindowError(starts?: string | null, ends?: string | null) {
+export function campaignWindowError(starts?: string | null, ends?: string | null) {
   countCheck("campaign-window", "built_in")
   if (!starts || !ends) {
     return "A campaign needs a start and an end date."
@@ -317,6 +317,27 @@ export function enforceCampaignLimits(
   next(error ? refuse(error) : undefined)
 }
 
+export const NEEDS_CAMPAIGN = "A promotion must belong to a campaign with an end date."
+
+/** What is wrong with the discount a promotion gives, or null. */
+export function percentageError(method: { type?: string; value?: unknown }): string | null {
+  // The value comes from the rule the team confirmed, when there is one.
+  const max = maxPercentage(LIMITS.max_percentage)
+  // A discount is a percentage. A fixed amount cannot be held to the percentage limit: five euro off
+  // is 50% of a basket of ten. So a promotion of any other kind is refused, whoever asks.
+  if (method.type && method.type !== "percentage") {
+    countCheck("percentage-only", "built_in")
+    return `A promotion gives a percentage. A ${method.type} discount could go past the limit of ${max.value}%, so it is not allowed.`
+  }
+  if (method.type === "percentage") {
+    countCheck("max-percentage", max.source)
+    if (Number(method.value) > max.value) {
+      return `A promotion may give at most ${max.value}% (asked: ${method.value}%).`
+    }
+  }
+  return null
+}
+
 /** Limits on POST /admin/promotions. */
 export function enforcePromotionLimits(
   req: MedusaRequest,
@@ -328,31 +349,13 @@ export function enforcePromotionLimits(
     .harbour_caller
   const method = body.application_method ?? {}
 
-  // A discount is a percentage. A fixed amount cannot be held to the percentage limit: five euro off
-  // is 50% of a basket of ten. So a promotion of any other kind is refused, whoever asks.
-  if (method.type && method.type !== "percentage") {
-    countCheck("percentage-only", "built_in")
-    return next(
-      refuse(
-        `A promotion gives a percentage. A ${method.type} discount could go past the limit of ${maxPercentage(LIMITS.max_percentage).value}%, so it is not allowed.`
-      )
-    )
-  }
-  if (method.type === "percentage") {
-    // The value comes from the rule the team confirmed, when there is one.
-    const max = maxPercentage(LIMITS.max_percentage)
-    countCheck("max-percentage", max.source)
-    if (Number(method.value) > max.value) {
-      return next(
-        refuse(
-          `A promotion may give at most ${max.value}% (asked: ${method.value}%).`
-        )
-      )
-    }
+  const wrong = percentageError(method)
+  if (wrong) {
+    return next(refuse(wrong))
   }
   countCheck("needs-campaign", "built_in")
   if (!body.campaign_id && !body.campaign) {
-    return next(refuse("A promotion must belong to a campaign with an end date."))
+    return next(refuse(NEEDS_CAMPAIGN))
   }
   if (body.campaign) {
     const error = campaignWindowError(body.campaign.starts_at, body.campaign.ends_at)
@@ -383,10 +386,11 @@ export function enforcePromotionLimits(
 }
 
 /** What a promotion reaches: null means everything (no rule narrows it). */
-type Reach = { channels: string[] | null; groups: string[] | null; products: string[] | null; from: number; to: number; value: number; code: string }
+export type Reach = { channels: string[] | null; groups: string[] | null; products: string[] | null; from: number; to: number; value: number; code: string }
 
+/** Only a rule that says "one of these" narrows what a promotion reaches. Any other, such as "not these", is read as everything. */
 const valuesOf = (rules: any[] | undefined, attribute: string): string[] | null => {
-  const rule = (rules ?? []).find((r: any) => r?.attribute === attribute)
+  const rule = (rules ?? []).find((r: any) => r?.attribute === attribute && ["in", "eq"].includes(r.operator ?? "in"))
   if (!rule) return null
   return [rule.values].flat().map((v: any) => (typeof v === "string" ? v : v?.value)).filter((v: any) => typeof v === "string")
 }
@@ -425,46 +429,16 @@ export function together(fresh: Reach, running: Reach[]): Reach[] {
 
 /**
  * Promotions together give a customer at most the limit that holds for one promotion (the team's answer of
- * 19 Dec 2026). The team hears it when it makes the promotion: one that could add up with running promotions to
- * more than the limit is refused, with the promotions it would add up with.
+ * 19 Dec 2026). What is wrong with this promotion next to the running ones, or null. The answer names the
+ * promotions it would add up with.
  */
-export async function enforceTogetherLimit(
-  req: MedusaRequest,
-  _res: MedusaResponse,
-  next: MedusaNextFunction
-) {
-  const body = (req.body ?? {}) as Record<string, any>
-  if (body.status && body.status !== "active") return next()
-  try {
-    const promotions = req.scope.resolve(Modules.PROMOTION) as any
-    let campaign = body.campaign
-    if (!campaign && body.campaign_id) {
-      campaign = await promotions.retrieveCampaign(body.campaign_id).catch(() => null)
-    }
-    const fresh = reachOf(body, campaign)
-    if (!fresh) return next()
-    const stored = await promotions.listPromotions(
-      { status: "active" },
-      { relations: ["application_method", "application_method.target_rules", "application_method.target_rules.values", "rules", "rules.values", "campaign"], take: 500 }
-    )
-    const now = Date.now()
-    const running = stored
-      .map((p: any) => reachOf(p, p.campaign))
-      .filter((r: Reach | null): r is Reach => !!r && r.to >= now)
-    const others = together(fresh, running)
-    const sum = fresh.value + others.reduce((n: number, o: Reach) => n + o.value, 0)
-    const max = maxPercentage(LIMITS.max_percentage)
-    countCheck("together-limit", max.source)
-    if (others.length && sum > max.value) {
-      return next(
-        refuse(
-          `Together with ${others.length === 1 ? "a promotion" : `${others.length} promotions`} that can apply to the same products for the same customers in that period (${others.map((o) => `${o.code}: ${o.value}%`).slice(0, 6).join(", ")}), this would give ${sum}%. Promotions together may give at most ${max.value}%.`
-        )
-      )
-    }
-  } catch (error) {
-    return next(error as Error)
+export function togetherError(fresh: Reach, running: Reach[]): string | null {
+  const others = together(fresh, running)
+  const sum = fresh.value + others.reduce((n: number, o: Reach) => n + o.value, 0)
+  const max = maxPercentage(LIMITS.max_percentage)
+  countCheck("together-limit", max.source)
+  if (!others.length || sum <= max.value) {
+    return null
   }
-  next()
+  return `Together with ${others.length === 1 ? "a promotion" : `${others.length} promotions`} that can apply to the same products for the same customers in that period (${others.map((o) => `${o.code}: ${o.value}%`).slice(0, 6).join(", ")}), this would give ${sum}%. Promotions together may give at most ${max.value}%.`
 }
-

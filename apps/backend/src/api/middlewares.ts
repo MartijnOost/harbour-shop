@@ -4,10 +4,18 @@ import {
   enforceCustomerChangeLimits,
   enforceProductChangeLimits,
   enforcePromotionLimits,
-  enforceTogetherLimit,
   enforceTeamRights,
   enforceVariantChangeLimits,
 } from '../lib/harbour-rules'
+import {
+  enforceAudienceChange,
+  enforceCampaignChange,
+  enforceCampaignPromotions,
+  enforceCampaignRemoval,
+  enforcePromotionChange,
+  enforceTargetChange,
+  enforceTogetherLimit,
+} from '../lib/promotion-changes'
 import { knowThisBrowser } from '../lib/microsoft-browser'
 
 export default defineMiddlewares({
@@ -60,6 +68,37 @@ export default defineMiddlewares({
       method: ['POST'],
       matcher: '/admin/promotions',
       middlewares: [enforcePromotionLimits, enforceTogetherLimit],
+    },
+    // The same limits hold when a promotion or a campaign is changed.
+    {
+      method: ['POST'],
+      matcher: '/admin/promotions/:id',
+      middlewares: [enforcePromotionChange],
+    },
+    {
+      method: ['POST'],
+      matcher: '/admin/promotions/:id/rules/batch',
+      middlewares: [enforceAudienceChange],
+    },
+    {
+      method: ['POST'],
+      matcher: '/admin/promotions/:id/target-rules/batch',
+      middlewares: [enforceTargetChange],
+    },
+    {
+      method: ['POST'],
+      matcher: '/admin/campaigns/:id',
+      middlewares: [enforceCampaignChange],
+    },
+    {
+      method: ['POST'],
+      matcher: '/admin/campaigns/:id/promotions',
+      middlewares: [enforceCampaignPromotions],
+    },
+    {
+      method: ['DELETE'],
+      matcher: '/admin/campaigns/:id',
+      middlewares: [enforceCampaignRemoval],
     },
     {
       method: ['POST'],

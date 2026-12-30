@@ -203,11 +203,11 @@ export async function enforceTeamRights(
   next()
 }
 
-function refuse(message: string) {
+export function refuse(message: string) {
   return new MedusaError(MedusaError.Types.NOT_ALLOWED, message)
 }
 
-function campaignWindowError(starts?: string | null, ends?: string | null) {
+export function campaignWindowError(starts?: string | null, ends?: string | null) {
   countCheck("campaign-window", "built_in")
   if (!starts || !ends) {
     return "A campaign needs a start and an end date."
@@ -386,10 +386,11 @@ export function enforcePromotionLimits(
 }
 
 /** What a promotion reaches: null means everything (no rule narrows it). */
-type Reach = { channels: string[] | null; groups: string[] | null; products: string[] | null; from: number; to: number; value: number; code: string }
+export type Reach = { channels: string[] | null; groups: string[] | null; products: string[] | null; from: number; to: number; value: number; code: string }
 
+/** Only a rule that says "one of these" narrows what a promotion reaches. Any other, such as "not these", is read as everything. */
 const valuesOf = (rules: any[] | undefined, attribute: string): string[] | null => {
-  const rule = (rules ?? []).find((r: any) => r?.attribute === attribute)
+  const rule = (rules ?? []).find((r: any) => r?.attribute === attribute && ["in", "eq"].includes(r.operator ?? "in"))
   if (!rule) return null
   return [rule.values].flat().map((v: any) => (typeof v === "string" ? v : v?.value)).filter((v: any) => typeof v === "string")
 }
@@ -428,46 +429,16 @@ export function together(fresh: Reach, running: Reach[]): Reach[] {
 
 /**
  * Promotions together give a customer at most the limit that holds for one promotion (the team's answer of
- * 19 Dec 2026). The team hears it when it makes the promotion: one that could add up with running promotions to
- * more than the limit is refused, with the promotions it would add up with.
+ * 19 Dec 2026). What is wrong with this promotion next to the running ones, or null. The answer names the
+ * promotions it would add up with.
  */
-export async function enforceTogetherLimit(
-  req: MedusaRequest,
-  _res: MedusaResponse,
-  next: MedusaNextFunction
-) {
-  const body = (req.body ?? {}) as Record<string, any>
-  if (body.status && body.status !== "active") return next()
-  try {
-    const promotions = req.scope.resolve(Modules.PROMOTION) as any
-    let campaign = body.campaign
-    if (!campaign && body.campaign_id) {
-      campaign = await promotions.retrieveCampaign(body.campaign_id).catch(() => null)
-    }
-    const fresh = reachOf(body, campaign)
-    if (!fresh) return next()
-    const stored = await promotions.listPromotions(
-      { status: "active" },
-      { relations: ["application_method", "application_method.target_rules", "application_method.target_rules.values", "rules", "rules.values", "campaign"], take: 500 }
-    )
-    const now = Date.now()
-    const running = stored
-      .map((p: any) => reachOf(p, p.campaign))
-      .filter((r: Reach | null): r is Reach => !!r && r.to >= now)
-    const others = together(fresh, running)
-    const sum = fresh.value + others.reduce((n: number, o: Reach) => n + o.value, 0)
-    const max = maxPercentage(LIMITS.max_percentage)
-    countCheck("together-limit", max.source)
-    if (others.length && sum > max.value) {
-      return next(
-        refuse(
-          `Together with ${others.length === 1 ? "a promotion" : `${others.length} promotions`} that can apply to the same products for the same customers in that period (${others.map((o) => `${o.code}: ${o.value}%`).slice(0, 6).join(", ")}), this would give ${sum}%. Promotions together may give at most ${max.value}%.`
-        )
-      )
-    }
-  } catch (error) {
-    return next(error as Error)
+export function togetherError(fresh: Reach, running: Reach[]): string | null {
+  const others = together(fresh, running)
+  const sum = fresh.value + others.reduce((n: number, o: Reach) => n + o.value, 0)
+  const max = maxPercentage(LIMITS.max_percentage)
+  countCheck("together-limit", max.source)
+  if (!others.length || sum <= max.value) {
+    return null
   }
-  next()
+  return `Together with ${others.length === 1 ? "a promotion" : `${others.length} promotions`} that can apply to the same products for the same customers in that period (${others.map((o) => `${o.code}: ${o.value}%`).slice(0, 6).join(", ")}), this would give ${sum}%. Promotions together may give at most ${max.value}%.`
 }
-

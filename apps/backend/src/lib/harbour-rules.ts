@@ -317,6 +317,27 @@ export function enforceCampaignLimits(
   next(error ? refuse(error) : undefined)
 }
 
+export const NEEDS_CAMPAIGN = "A promotion must belong to a campaign with an end date."
+
+/** What is wrong with the discount a promotion gives, or null. */
+export function percentageError(method: { type?: string; value?: unknown }): string | null {
+  // The value comes from the rule the team confirmed, when there is one.
+  const max = maxPercentage(LIMITS.max_percentage)
+  // A discount is a percentage. A fixed amount cannot be held to the percentage limit: five euro off
+  // is 50% of a basket of ten. So a promotion of any other kind is refused, whoever asks.
+  if (method.type && method.type !== "percentage") {
+    countCheck("percentage-only", "built_in")
+    return `A promotion gives a percentage. A ${method.type} discount could go past the limit of ${max.value}%, so it is not allowed.`
+  }
+  if (method.type === "percentage") {
+    countCheck("max-percentage", max.source)
+    if (Number(method.value) > max.value) {
+      return `A promotion may give at most ${max.value}% (asked: ${method.value}%).`
+    }
+  }
+  return null
+}
+
 /** Limits on POST /admin/promotions. */
 export function enforcePromotionLimits(
   req: MedusaRequest,
@@ -328,31 +349,13 @@ export function enforcePromotionLimits(
     .harbour_caller
   const method = body.application_method ?? {}
 
-  // A discount is a percentage. A fixed amount cannot be held to the percentage limit: five euro off
-  // is 50% of a basket of ten. So a promotion of any other kind is refused, whoever asks.
-  if (method.type && method.type !== "percentage") {
-    countCheck("percentage-only", "built_in")
-    return next(
-      refuse(
-        `A promotion gives a percentage. A ${method.type} discount could go past the limit of ${maxPercentage(LIMITS.max_percentage).value}%, so it is not allowed.`
-      )
-    )
-  }
-  if (method.type === "percentage") {
-    // The value comes from the rule the team confirmed, when there is one.
-    const max = maxPercentage(LIMITS.max_percentage)
-    countCheck("max-percentage", max.source)
-    if (Number(method.value) > max.value) {
-      return next(
-        refuse(
-          `A promotion may give at most ${max.value}% (asked: ${method.value}%).`
-        )
-      )
-    }
+  const wrong = percentageError(method)
+  if (wrong) {
+    return next(refuse(wrong))
   }
   countCheck("needs-campaign", "built_in")
   if (!body.campaign_id && !body.campaign) {
-    return next(refuse("A promotion must belong to a campaign with an end date."))
+    return next(refuse(NEEDS_CAMPAIGN))
   }
   if (body.campaign) {
     const error = campaignWindowError(body.campaign.starts_at, body.campaign.ends_at)
